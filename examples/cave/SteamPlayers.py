@@ -12,6 +12,13 @@ STATE_CHANNEL = 1
 ANIMATIONS = ("p-idle", "p-walk", "p-run", "p-fall")
 
 
+def quaternion(x: float, y: float, z: float, w: float) -> cave.Quaternion:
+    # cave.Quaternion(a, b, c, d) takes w first, so set the fields by name
+    rotation = cave.Quaternion()
+    rotation.x, rotation.y, rotation.z, rotation.w = x, y, z, w
+    return rotation
+
+
 class RemotePlayer:
     def __init__(self, scene: cave.Scene, template_mesh: cave.Entity):
         self.root = scene.newEntity()
@@ -147,7 +154,7 @@ class SteamPlayers(cave.Component):
             remote = RemotePlayer(self.scene, self.player_mesh)
             self.remotes[message.sender] = remote
             print("[steamp2p]", self.session.lobby.member_name(message.sender), "is in the world")
-        remote.apply(cave.Vector3(x, y, z), cave.Quaternion(qx, qy, qz, qw), animation)
+        remote.apply(cave.Vector3(x, y, z), quaternion(qx, qy, qz, qw), animation)
 
     def remove_remote(self, steam_id: int):
         remote = self.remotes.pop(steam_id, None)
