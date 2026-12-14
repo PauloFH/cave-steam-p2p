@@ -75,6 +75,12 @@ O padrão para qualquer jogo:
 2. Chame `session.update()` uma vez por frame e reaja aos eventos que ele devolve.
 3. Chame `session.messages.receive()` uma vez por frame para cada canal que você usa.
 
+### Jogadores andando juntos
+
+[`examples/cave/SteamPlayers.py`](examples/cave/SteamPlayers.py) estende os controles de lobby com replicação dos jogadores. Cada jogo simula o próprio jogador com a física de personagem da Cave e envia o resultado, posição no mundo, direção e animação atual, 20 vezes por segundo num canal não confiável. Os outros jogadores aparecem como cópias animadas da malha do jogador local, suavizadas entre um pacote e outro, com um colisor de caixa para os jogadores se esbarrarem. O colisor fica fantasma até os dois se afastarem uma vez, para que jogadores que nascem no mesmo lugar não se lancem para o alto.
+
+Dois detalhes da API da Cave que o exemplo contorna: `cave.Quaternion(a, b, c, d)` recebe o `w` primeiro, então os quaternions são montados campo a campo, e o corpo rígido é adicionado como `"RigidBodyComponent"`.
+
 ### Eventos
 
 `Session.update()` devolve uma lista destes eventos:
@@ -124,13 +130,14 @@ Verificado:
 - Layouts dos callbacks no Windows (pack 8) e no Linux (pack 4).
 - O diálogo de convite do overlay aberto por um componente da Cave no editor, e o jogador convidado entrando sozinho depois de aceitar o convite na Steam.
 - Um jogo exportado pelo **Build Windows Game** e completado com o `bundle`: lobby, convite pelo overlay, entrada automática e mensagens.
+- Dois jogadores andando juntos com o `SteamPlayers`: o jogo Windows exportado num PC e o mesmo build num notebook Linux pelo Proton da Steam, cada um vendo o outro animado, virado para o lado certo e com colisão.
 
 Ainda não verificado:
 
 - Abrir o jogo a partir de um convite com ele fechado (`+connect_lobby`).
-- Builds Linux exportados pela versão Linux da Cave.
 - Usar `steamp2p` junto com o `cave.steam` no mesmo jogo.
-- Cave Engine no Linux.
+
+Ainda não suportado: jogos rodando na versão Linux da Cave. Ela embute o Python 3.10 de forma estática sem exportar a API em C do Python, então não consegue carregar o `_ctypes` nem nenhum outro módulo compilado. Jogadores no Linux podem rodar o build Windows pelo Proton, que foi como o teste acima rodou.
 
 Comportamento conhecido: o cliente da Steam no Linux às vezes imprime `steamnetworkingsockets_internal.h (769) : !IsLocked()` quando uma sessão P2P começa. A mensagem vem de dentro da Steam, aparece também com um script mínimo que não usa esta biblioteca, e as mensagens continuam chegando.
 
