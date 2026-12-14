@@ -55,6 +55,16 @@ Arquivos que já existiam e não foram criados pelo instalador, como um `steam_a
 python tools/install_runtime.py uninstall --cave "C:/cave"
 ```
 
+### Jogos exportados
+
+O **Build Windows Game** da Cave copia só os arquivos soltos da pasta `Lib` e deixa a pasta `DLLs` de fora, então o jogo exportado ficaria sem `ctypes` e `steamp2p`. Rode o `bundle` na pasta exportada depois de cada build:
+
+```bash
+python tools/install_runtime.py bundle --build "MeuProjeto/Bin/Win64/Meu Jogo" --app-id 480
+```
+
+A `steam_api64.dll` já é copiada pela exportação. O `--app-id` serve só para abrir o build fora da Steam durante os testes; distribua o jogo sem o `steam_appid.txt`.
+
 ## Uso na Cave
 
 [`examples/cave/SteamLobby.py`](examples/cave/SteamLobby.py) é um componente completo: H cria um lobby, I abre o overlay de convite, Espaço manda um ping para todos. Crie um script Python no projeto com esse conteúdo e adicione o componente `SteamLobby` a uma entidade.
@@ -113,11 +123,12 @@ Verificado:
 - Entrada, mensagens e respostas entre um PC Windows na Cave e um notebook Linux rodando o peer de console, em redes diferentes (internet de casa e hotspot 5G), sem VPN entre eles.
 - Layouts dos callbacks no Windows (pack 8) e no Linux (pack 4).
 - O diálogo de convite do overlay aberto por um componente da Cave no editor, e o jogador convidado entrando sozinho depois de aceitar o convite na Steam.
+- Um jogo exportado pelo **Build Windows Game** e completado com o `bundle`: lobby, convite pelo overlay, entrada automática e mensagens.
 
 Ainda não verificado:
 
 - Abrir o jogo a partir de um convite com ele fechado (`+connect_lobby`).
-- Jogos exportados pela Cave.
+- Builds Linux exportados pela versão Linux da Cave.
 - Usar `steamp2p` junto com o `cave.steam` no mesmo jogo.
 - Cave Engine no Linux.
 
