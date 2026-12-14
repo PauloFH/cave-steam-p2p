@@ -1,0 +1,23 @@
+__pycache__/
+*.py[cod]
+.cache/
+build/
+dist/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Steamworks redistributables must come from the developer's own SDK download
+*.dll
+*.so
+*.dylib
+steam_appid.txt
+
+# Local tooling
+.claude/
+.omc/
+.vscode/
+.idea/
+CLAUDE.md
+AGENTS.md
+graphify-out/
