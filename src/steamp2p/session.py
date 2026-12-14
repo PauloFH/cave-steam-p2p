@@ -12,6 +12,7 @@ from ._native import (
     SteamApi,
 )
 from .constants import RESULT_OK, ChatRoomEnterResponse, MemberStateChange
+from .errors import SteamP2PError
 from .launch import parse_connect_lobby
 from .lobby import Lobby
 from .messaging import Messages
@@ -22,7 +23,8 @@ INVALID_API_CALL = 0
 class Session:
     """Entry point: one Steam connection with a lobby and P2P messaging.
 
-    Create it once, call :meth:`update` every frame and :meth:`shutdown` when done::
+    Only one session may be active per process. Create it once, call :meth:`update`
+    every frame and :meth:`shutdown` when done::
 
         session = Session()
         session.lobby.create(max_members=4)
@@ -30,9 +32,14 @@ class Session:
             ...
     """
 
+    _current = None
+
     def __init__(self, library_path: str | None = None, auto_join_invites: bool = True, api=None) -> None:
+        if Session._current is not None:
+            raise SteamP2PError("Another Session is already active in this process; shut it down first")
         self._api = api if api is not None else SteamApi.load(library_path)
         self._api.init()
+        Session._current = self
         self._pending = {}
         self._events = []
         self._active = True
@@ -75,10 +82,14 @@ class Session:
         """Leave the lobby and release Steam. Safe to call more than once."""
         if not self._active:
             return
-        self.lobby.leave()
-        self._api.shutdown()
-        self._pending.clear()
-        self._active = False
+        try:
+            self.lobby.leave()
+            self._api.shutdown()
+        finally:
+            self._pending.clear()
+            self._active = False
+            if Session._current is self:
+                Session._current = None
 
     def __enter__(self) -> "Session":
         return self

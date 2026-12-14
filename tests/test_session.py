@@ -11,6 +11,14 @@ def new_session(**kwargs):
     return steamp2p.Session(api=api, **kwargs), api
 
 
+class SessionTestCase(unittest.TestCase):
+    def setUp(self):
+        steamp2p.Session._current = None
+
+    def tearDown(self):
+        steamp2p.Session._current = None
+
+
 def hosted_session():
     session, api = new_session()
     session.lobby.create()
@@ -19,7 +27,7 @@ def hosted_session():
     return session, api
 
 
-class CreateLobbyTest(unittest.TestCase):
+class CreateLobbyTest(SessionTestCase):
     def test_create_reports_created_and_entered(self):
         session, api = new_session()
         session.lobby.create(max_members=6, lobby_type=LobbyType.PUBLIC)
@@ -59,7 +67,7 @@ class CreateLobbyTest(unittest.TestCase):
             session.lobby.create(max_members=251)
 
 
-class JoinLobbyTest(unittest.TestCase):
+class JoinLobbyTest(SessionTestCase):
     def test_join_emits_single_entered_event(self):
         session, api = new_session()
         session.lobby.join(LOBBY_ID)
@@ -86,7 +94,7 @@ class JoinLobbyTest(unittest.TestCase):
         self.assertIn(("join_lobby", LOBBY_ID), api.calls)
 
 
-class MembersTest(unittest.TestCase):
+class MembersTest(SessionTestCase):
     def test_member_join_and_leave_events(self):
         session, api = hosted_session()
         api.member_joins(FRIEND_ID)
@@ -111,7 +119,7 @@ class MembersTest(unittest.TestCase):
         self.assertEqual(session.lobby.member_name(FRIEND_ID), "Friend 2")
 
 
-class InviteTest(unittest.TestCase):
+class InviteTest(SessionTestCase):
     def test_accepted_invite_joins_lobby(self):
         session, api = new_session()
         api.invite_accepted(LOBBY_ID, FRIEND_ID)
@@ -135,7 +143,7 @@ class InviteTest(unittest.TestCase):
         self.assertIn(("open_invite_dialog", LOBBY_ID), api.calls)
 
 
-class PeerSessionTest(unittest.TestCase):
+class PeerSessionTest(SessionTestCase):
     def test_accepts_sessions_only_from_lobby_members(self):
         session, api = hosted_session()
         api.member_joins(FRIEND_ID)
@@ -150,7 +158,7 @@ class PeerSessionTest(unittest.TestCase):
         self.assertEqual(session.update(), [steamp2p.PeerSessionFailed(FRIEND_ID, 4001, "timed out")])
 
 
-class LobbyDataTest(unittest.TestCase):
+class LobbyDataTest(SessionTestCase):
     def test_lobby_data_round_trip(self):
         session, _ = hosted_session()
         self.assertTrue(session.lobby.set_data("mode", 3))
@@ -162,7 +170,7 @@ class LobbyDataTest(unittest.TestCase):
             session.lobby.set_data("mode", "race")
 
 
-class ShutdownTest(unittest.TestCase):
+class ShutdownTest(SessionTestCase):
     def test_shutdown_leaves_lobby_once(self):
         session, api = hosted_session()
         api.member_joins(FRIEND_ID)
@@ -176,6 +184,13 @@ class ShutdownTest(unittest.TestCase):
         self.assertEqual(api.closed, [FRIEND_ID])
         self.assertFalse(session.active)
         self.assertEqual(session.update(), [])
+
+    def test_only_one_active_session_per_process(self):
+        session, _ = new_session()
+        with self.assertRaises(steamp2p.SteamP2PError):
+            new_session()
+        session.shutdown()
+        new_session()[0].shutdown()
 
     def test_context_manager_shuts_down(self):
         with new_session()[0] as session:

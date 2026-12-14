@@ -1,13 +1,13 @@
 import unittest
 
 from fake_api import FRIEND_ID, OWN_ID, STRANGER_ID, FakeSteamApi
-from test_session import hosted_session
+from test_session import SessionTestCase, hosted_session
 
 import steamp2p
 from steamp2p.constants import MAX_MESSAGE_SIZE
 
 
-class SendTest(unittest.TestCase):
+class SendTest(SessionTestCase):
     def test_send_returns_true_when_accepted(self):
         session, api = hosted_session()
         self.assertTrue(session.messages.send(FRIEND_ID, b"hi", reliable=False, channel=2))
@@ -34,7 +34,7 @@ class SendTest(unittest.TestCase):
             session.messages.send(FRIEND_ID, bytes(MAX_MESSAGE_SIZE + 1))
 
 
-class BroadcastTest(unittest.TestCase):
+class BroadcastTest(SessionTestCase):
     def test_broadcast_skips_self_and_counts_accepted(self):
         session, api = hosted_session()
         api.member_joins(FRIEND_ID)
@@ -49,7 +49,7 @@ class BroadcastTest(unittest.TestCase):
         self.assertEqual(session.messages.broadcast(b"go"), 0)
 
 
-class ReceiveTest(unittest.TestCase):
+class ReceiveTest(SessionTestCase):
     def test_receive_returns_messages_for_channel(self):
         session, api = hosted_session()
         api.inbox = [(FRIEND_ID, b"a", 0), (FRIEND_ID, b"b", 1), (FRIEND_ID, b"c", 0)]
