@@ -49,7 +49,7 @@ python tools/install_runtime.py install --cave "C:/cave" \
 
 O `--app-id` grava o `steam_appid.txt` ao lado do editor para a Steam saber qual jogo está rodando durante o desenvolvimento. Não distribua esse arquivo no build final.
 
-Todo arquivo adicionado pelo instalador fica registrado, então dá para remover tudo com:
+Arquivos que já existiam e não foram criados pelo instalador, como um `steam_appid.txt` seu, só são substituídos com `--overwrite`. Todo arquivo adicionado pelo instalador fica registrado, então dá para remover tudo com:
 
 ```bash
 python tools/install_runtime.py uninstall --cave "C:/cave"
@@ -112,13 +112,16 @@ Verificado:
 - Criação de lobby, dados do lobby e lista de membros dentro do editor da Cave 1.6.4.
 - Entrada, mensagens e respostas entre um PC Windows na Cave e um notebook Linux rodando o peer de console, em redes diferentes (internet de casa e hotspot 5G), sem VPN entre eles.
 - Layouts dos callbacks no Windows (pack 8) e no Linux (pack 4).
+- O diálogo de convite do overlay aberto por um componente da Cave no editor, e o jogador convidado entrando sozinho depois de aceitar o convite na Steam.
 
 Ainda não verificado:
 
-- O diálogo de convite do overlay e a entrada por convite aceito.
+- Abrir o jogo a partir de um convite com ele fechado (`+connect_lobby`).
 - Jogos exportados pela Cave.
 - Usar `steamp2p` junto com o `cave.steam` no mesmo jogo.
 - Cave Engine no Linux.
+
+Comportamento conhecido: o cliente da Steam no Linux às vezes imprime `steamnetworkingsockets_internal.h (769) : !IsLocked()` quando uma sessão P2P começa. A mensagem vem de dentro da Steam, aparece também com um script mínimo que não usa esta biblioteca, e as mensagens continuam chegando.
 
 ## Licença
 
