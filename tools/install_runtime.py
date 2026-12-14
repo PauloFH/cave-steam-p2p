@@ -1,10 +1,14 @@
-"""Install steamp2p and the Python modules it needs into a Cave Engine installation.
+"""Install steamp2p and the Python modules it needs into a Cave Engine installation or exported game.
 
 Cave ships a trimmed CPython 3.7.4 without ``ctypes``. This tool downloads the official
 Python 3.7.4 embeddable package, verifies it, and copies only what steamp2p needs.
 
+Cave's "Build Windows Game" copies only the top-level files of ``Lib`` and skips ``DLLs``,
+so run ``bundle`` on every exported build.
+
 Usage:
     python tools/install_runtime.py install --cave "C:/cave" [--steam-library PATH] [--app-id 480]
+    python tools/install_runtime.py bundle --build "Bin/Win64/My Game" [--app-id 480]
     python tools/install_runtime.py uninstall --cave "C:/cave"
 """
 
@@ -60,7 +64,7 @@ def fetch_embed_package() -> Path:
 def check_cave(cave: Path, force: bool) -> None:
     python_dll = cave / "python37.dll"
     if not python_dll.is_file():
-        raise InstallError("%s does not look like a Cave Engine folder (python37.dll missing)" % cave)
+        raise InstallError("%s is not a Cave Engine folder or exported game (python37.dll missing)" % cave)
     if sha256(python_dll) != PYTHON_DLL_SHA256 and not force:
         raise InstallError(
             "This Cave build embeds a different Python than 3.7.4 x64. Re-run with --force to install anyway."
@@ -142,6 +146,25 @@ def install(args: argparse.Namespace) -> None:
     print("Installed steamp2p into %s (%d new files)" % (cave, len(installer.written)))
 
 
+def bundle(args: argparse.Namespace) -> None:
+    build = Path(args.build).resolve()
+    check_cave(build, args.force)
+    if args.app_id is not None and args.app_id <= 0:
+        raise InstallError("App ID must be a positive number")
+    archive = fetch_embed_package()
+
+    installer = Installer(build, overwrite=True)
+    installer.install_stdlib(archive)
+    installer.install_package()
+    if args.app_id is not None:
+        installer.write_bytes(build / "steam_appid.txt", str(args.app_id).encode("ascii"))
+        print("steam_appid.txt is for local testing only; remove it before shipping")
+    (build / "Lib" / MANIFEST_NAME).unlink(missing_ok=True)
+    if not (build / "steam_api64.dll").is_file():
+        print("warning: %s has no steam_api64.dll next to the executable" % build)
+    print("Bundled steamp2p into %s (%d new files)" % (build, len(installer.written)))
+
+
 def uninstall(args: argparse.Namespace) -> None:
     cave = Path(args.cave).resolve()
     manifest_path = cave / "Lib" / MANIFEST_NAME
@@ -181,6 +204,12 @@ def parse_args(argv: list) -> argparse.Namespace:
         "--overwrite", action="store_true", help="replace existing files that this tool did not install"
     )
     install_parser.set_defaults(handler=install)
+
+    bundle_parser = commands.add_parser("bundle", help="add steamp2p to a game exported by Cave")
+    bundle_parser.add_argument("--build", required=True, help="exported game folder with the .exe")
+    bundle_parser.add_argument("--app-id", type=int, help="write steam_appid.txt for local testing")
+    bundle_parser.add_argument("--force", action="store_true", help="skip the embedded Python check")
+    bundle_parser.set_defaults(handler=bundle)
 
     uninstall_parser = commands.add_parser("uninstall", help="remove files installed by this tool")
     uninstall_parser.add_argument("--cave", required=True, help="Cave Engine installation folder")
