@@ -5,7 +5,7 @@ import steamp2p
 
 
 class SteamLobby(cave.Component):
-    """Minimal lobby controls: H hosts, I opens the invite overlay, Space pings every peer."""
+    """Minimal lobby controls: H hosts, I opens the invite overlay, P pings every peer."""
 
     maxMembers = 4
 
@@ -31,7 +31,7 @@ class SteamLobby(cave.Component):
             session.lobby.create(max_members=self.maxMembers)
         if events.pressed(cave.event.KEY_I) and session.lobby.in_lobby:
             session.lobby.invite_friends()
-        if events.pressed(cave.event.KEY_SPACE) and session.lobby.in_lobby:
+        if events.pressed(cave.event.KEY_P) and session.lobby.in_lobby:
             sent = session.messages.broadcast(b"ping")
             print("[steamp2p] ping sent to", sent, "peer(s)")
 
