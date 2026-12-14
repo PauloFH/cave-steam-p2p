@@ -5,11 +5,16 @@ import cave.event
 
 import steamp2p
 
-# kind, position xyz, mesh rotation quaternion xyzw, animation index
+# kind, world position xyz, world mesh rotation quaternion xyzw, animation index
 STATE_FORMAT = "<B3f4fB"
 STATE_KIND = 1
 STATE_CHANNEL = 1
 ANIMATIONS = ("p-idle", "p-walk", "p-run", "p-fall")
+
+# Remote players only block the local one after both have been apart, so players that
+# spawn inside each other do not push each other into the air.
+SOLID_DISTANCE = 1.0
+GHOST_DISTANCE = 0.35
 
 
 def quaternion(x: float, y: float, z: float, w: float) -> cave.Quaternion:
@@ -30,6 +35,12 @@ class RemotePlayer:
         self.transform = self.root.getTransform()
         self.mesh_transform = self.mesh.getTransform()
         self.animator = self.mesh.get("Animation")
+        self.body = self.mesh.add("RigidBodyComponent")
+        self.body.mesh = template_mesh.get("Mesh").mesh
+        self.body.setShapeType(cave.BOUNDING_BOX)
+        self.body.setMass(0)
+        self.body.setGhost(True)
+        self.solid = False
         self.target_position = None
         self.target_rotation = None
         self.animation = -1
@@ -39,18 +50,28 @@ class RemotePlayer:
             self.transform.setWorldPosition(position)
         self.target_position = position
         self.target_rotation = rotation
-        if animation != self.animation and 0 <= animation < len(ANIMATIONS):
+        if 0 <= animation < len(ANIMATIONS):
             self.animation = animation
-            if self.animator is not None:
-                self.animator.playByName(ANIMATIONS[animation], blend=0.2, loop=True)
 
-    def follow(self, dt: float):
+    def follow(self, dt: float, local_position: cave.Vector3):
         if self.target_position is None:
             return
         weight = min(1.0, 12.0 * dt)
         current = self.transform.getWorldPosition()
-        self.transform.setWorldPosition(current + (self.target_position - current) * weight)
+        position = current + (self.target_position - current) * weight
+        self.transform.setWorldPosition(position)
         self.mesh_transform.sLerpQuaternion(self.target_rotation, weight)
+        if self.animator is not None and self.animation >= 0:
+            self.animator.playByName(ANIMATIONS[self.animation], blend=0.2, loop=True)
+        self.update_collision(position, local_position)
+
+    def update_collision(self, position: cave.Vector3, local_position: cave.Vector3):
+        offset = position - local_position
+        distance = (offset.x * offset.x + offset.z * offset.z) ** 0.5
+        solid = distance > GHOST_DISTANCE if self.solid else distance > SOLID_DISTANCE
+        if solid != self.solid:
+            self.solid = solid
+            self.body.setGhost(not solid)
 
     def destroy(self):
         self.root.kill()
@@ -121,12 +142,13 @@ class SteamPlayers(cave.Component):
         for message in session.messages.receive():
             print("[steamp2p]", session.lobby.member_name(message.sender), "says", message.data)
 
+        local_position = self.player_transform.getWorldPosition()
         for remote in self.remotes.values():
-            remote.follow(dt)
+            remote.follow(dt, local_position)
 
     def local_state(self) -> bytes:
         position = self.player_transform.getWorldPosition()
-        rotation = self.mesh_transform.getQuaternion()
+        rotation = self.mesh_transform.getWorldQuaternion()
         return struct.pack(
             STATE_FORMAT,
             STATE_KIND,
