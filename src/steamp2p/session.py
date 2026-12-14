@@ -4,20 +4,19 @@ from . import events
 from ._native import (
     API_CALL_COMPLETED,
     LOBBY_CHAT_UPDATE,
-    LOBBY_CREATED,
     LOBBY_ENTER,
     LOBBY_JOIN_REQUESTED,
     SESSION_FAILED,
     SESSION_REQUEST,
     SteamApi,
 )
-from .constants import RESULT_OK, ChatRoomEnterResponse, MemberStateChange
+from .constants import MemberStateChange
 from .errors import SteamP2PError
 from .launch import parse_connect_lobby
 from .lobby import Lobby
 from .messaging import Messages
 
-INVALID_API_CALL = 0
+MAX_DEFERRED_REQUESTS = 64
 
 
 class Session:
@@ -40,16 +39,24 @@ class Session:
         self._api = api if api is not None else SteamApi.load(library_path)
         self._api.init()
         Session._current = self
-        self._pending = {}
+        try:
+            self._setup(auto_join_invites)
+        except BaseException:
+            Session._current = None
+            self._api.shutdown()
+            raise
+
+    def _setup(self, auto_join_invites: bool) -> None:
         self._events = []
+        self._deferred_requests = set()
         self._active = True
         self.auto_join_invites = auto_join_invites
         self.steam_id = self._api.steam_id()
-        self.lobby = Lobby(self._api, self.steam_id, self._track_call)
+        self.lobby = Lobby(self._api, self.steam_id, self._events.append, self._on_entered)
         self.messages = Messages(self._api, self.lobby, self.steam_id)
         self._handlers = {
-            API_CALL_COMPLETED: self._on_call_completed,
-            LOBBY_ENTER: self._on_lobby_enter,
+            API_CALL_COMPLETED: self.lobby._call_completed,
+            LOBBY_ENTER: self.lobby._entry_callback,
             LOBBY_CHAT_UPDATE: self._on_member_change,
             LOBBY_JOIN_REQUESTED: self._on_invite_accepted,
             SESSION_REQUEST: self._on_session_request,
@@ -75,7 +82,8 @@ class Session:
             handler = self._handlers.get(callback_id)
             if handler is not None:
                 handler(*values)
-        produced, self._events = self._events, []
+        produced = list(self._events)
+        del self._events[:]
         return produced
 
     def shutdown(self) -> None:
@@ -86,7 +94,7 @@ class Session:
             self.lobby.leave()
             self._api.shutdown()
         finally:
-            self._pending.clear()
+            self._deferred_requests.clear()
             self._active = False
             if Session._current is self:
                 Session._current = None
@@ -97,48 +105,18 @@ class Session:
     def __exit__(self, *exc_info) -> None:
         self.shutdown()
 
-    def _track_call(self, call: int, callback_id: int, lobby_id: int) -> None:
-        if call == INVALID_API_CALL:
-            self._fail_call(callback_id, lobby_id)
-        else:
-            self._pending[call] = (callback_id, lobby_id)
-
-    def _fail_call(self, callback_id: int, lobby_id: int) -> None:
-        if callback_id == LOBBY_CREATED:
-            self._events.append(events.LobbyCreateFailed(None))
-        else:
-            self._events.append(events.LobbyEnterFailed(lobby_id, ChatRoomEnterResponse.ERROR))
-
-    def _on_call_completed(self, call: int, _callback_id: int) -> None:
-        pending = self._pending.pop(call, None)
-        if pending is None:
-            return
-        callback_id, lobby_id = pending
-        result = self._api.call_result(call, callback_id)
-        if result is None:
-            self._fail_call(callback_id, lobby_id)
-        elif callback_id == LOBBY_CREATED:
-            code, created_id = result
-            if code == RESULT_OK:
-                self._events.append(events.LobbyCreated(created_id))
-            else:
-                self._events.append(events.LobbyCreateFailed(code))
-        else:
-            self._on_lobby_enter(*result)
-
-    def _on_lobby_enter(self, lobby_id: int, response: int) -> None:
-        if response != ChatRoomEnterResponse.SUCCESS:
-            self._events.append(events.LobbyEnterFailed(lobby_id, response))
-        elif lobby_id != self.lobby.id:
-            self.lobby._entered(lobby_id)
-            self._events.append(events.LobbyEntered(lobby_id))
+    def _on_entered(self, lobby_id: int) -> None:
+        self._events.append(events.LobbyEntered(lobby_id))
+        self._accept_deferred()
 
     def _on_member_change(self, lobby_id: int, steam_id: int, state_change: int) -> None:
         if lobby_id != self.lobby.id or steam_id == self.steam_id:
             return
         if state_change & MemberStateChange.ENTERED:
             self._events.append(events.MemberJoined(lobby_id, steam_id))
+            self._accept_deferred()
         else:
+            self._deferred_requests.discard(steam_id)
             self._api.close_session(steam_id)
             self._events.append(events.MemberLeft(lobby_id, steam_id, state_change))
 
@@ -149,6 +127,16 @@ class Session:
 
     def _on_session_request(self, steam_id: int) -> None:
         if steam_id in self.lobby.members():
+            self._api.accept_session(steam_id)
+        elif len(self._deferred_requests) < MAX_DEFERRED_REQUESTS:
+            self._deferred_requests.add(steam_id)
+
+    def _accept_deferred(self) -> None:
+        if not self._deferred_requests:
+            return
+        members = set(self.lobby.members())
+        for steam_id in sorted(self._deferred_requests & members):
+            self._deferred_requests.discard(steam_id)
             self._api.accept_session(steam_id)
 
     def _on_session_failed(self, steam_id: int, end_reason: int, debug: str) -> None:

@@ -56,8 +56,31 @@ class CreateLobbyTest(SessionTestCase):
     def test_missing_call_result_reports_io_failure(self):
         session, api = new_session()
         session.lobby.create()
-        api.queue.append((steamp2p._native.API_CALL_COMPLETED, (api.last_call(), 0)))
+        api.fail_call(api.last_call(), steamp2p._native.LOBBY_CREATED)
         self.assertEqual(session.update(), [steamp2p.LobbyCreateFailed(None)])
+
+    def test_entry_callback_before_result_still_reports_in_order(self):
+        session, api = new_session()
+        session.lobby.create()
+        api.complete_create(api.last_call(), entry_first=True)
+        self.assertEqual(session.update(), [steamp2p.LobbyCreated(LOBBY_ID), steamp2p.LobbyEntered(LOBBY_ID)])
+
+    def test_second_create_abandons_the_first(self):
+        session, api = new_session()
+        session.lobby.create()
+        first = api.last_call()
+        session.lobby.create()
+        second = api.last_call()
+        self.assertTrue(session.lobby.busy)
+
+        api.complete_create(first, lobby_id=LOBBY_ID)
+        api.complete_create(second, lobby_id=LOBBY_ID + 7)
+        events = session.update()
+
+        self.assertEqual(events, [steamp2p.LobbyCreated(LOBBY_ID + 7), steamp2p.LobbyEntered(LOBBY_ID + 7)])
+        self.assertIn(("leave_lobby", LOBBY_ID), api.calls)
+        self.assertEqual(session.lobby.id, LOBBY_ID + 7)
+        self.assertFalse(session.lobby.busy)
 
     def test_rejects_invalid_member_count(self):
         session, _ = new_session()
@@ -82,6 +105,36 @@ class JoinLobbyTest(SessionTestCase):
         session.lobby.join(LOBBY_ID)
         api.complete_join(api.last_call(), response=ChatRoomEnterResponse.FULL)
         self.assertEqual(session.update(), [steamp2p.LobbyEnterFailed(LOBBY_ID, ChatRoomEnterResponse.FULL)])
+
+    def test_leave_while_joining_cancels_the_join(self):
+        session, api = new_session()
+        session.lobby.join(LOBBY_ID)
+        session.lobby.leave()
+        api.complete_join(api.last_call())
+
+        self.assertEqual(session.update(), [])
+        self.assertFalse(session.lobby.in_lobby)
+        self.assertIn(("leave_lobby", LOBBY_ID), api.calls)
+
+    def test_failed_join_is_reported_once(self):
+        session, api = new_session()
+        session.lobby.join(LOBBY_ID)
+        api.complete_join(api.last_call(), response=ChatRoomEnterResponse.NOT_ALLOWED)
+        self.assertEqual(
+            session.update(), [steamp2p.LobbyEnterFailed(LOBBY_ID, ChatRoomEnterResponse.NOT_ALLOWED)]
+        )
+
+    def test_unexpected_entry_callback_is_ignored(self):
+        session, api = new_session()
+        api.queue.append((steamp2p._native.LOBBY_ENTER, (LOBBY_ID, ChatRoomEnterResponse.SUCCESS)))
+        self.assertEqual(session.update(), [])
+        self.assertFalse(session.lobby.in_lobby)
+
+    def test_joining_the_pending_lobby_again_is_ignored(self):
+        session, api = new_session()
+        session.lobby.join(LOBBY_ID)
+        session.lobby.join(LOBBY_ID)
+        self.assertEqual([call for call in api.calls if call[0] == "join_lobby"], [("join_lobby", LOBBY_ID)])
 
     def test_joining_another_lobby_leaves_the_current_one(self):
         session, api = hosted_session()
@@ -152,6 +205,16 @@ class PeerSessionTest(SessionTestCase):
         session.update()
         self.assertEqual(api.accepted, [FRIEND_ID])
 
+    def test_request_before_membership_is_accepted_after_join(self):
+        session, api = hosted_session()
+        api.session_requested(FRIEND_ID)
+        session.update()
+        self.assertEqual(api.accepted, [])
+
+        api.member_joins(FRIEND_ID)
+        session.update()
+        self.assertEqual(api.accepted, [FRIEND_ID])
+
     def test_session_failure_event(self):
         session, api = hosted_session()
         api.session_failed(FRIEND_ID, 4001, "timed out")
@@ -191,6 +254,18 @@ class ShutdownTest(SessionTestCase):
             new_session()
         session.shutdown()
         new_session()[0].shutdown()
+
+    def test_failed_setup_releases_steam_and_the_process_slot(self):
+        api = FakeSteamApi()
+
+        def broken():
+            raise steamp2p.SteamLibraryError("no user interface")
+
+        api.steam_id = broken
+        with self.assertRaises(steamp2p.SteamLibraryError):
+            steamp2p.Session(api=api)
+        self.assertTrue(api.shut_down)
+        steamp2p.Session(api=FakeSteamApi()).shutdown()
 
     def test_context_manager_shuts_down(self):
         with new_session()[0] as session:

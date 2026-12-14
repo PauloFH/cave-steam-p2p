@@ -21,7 +21,6 @@ class FakeSteamApi:
     def __init__(self, launch_command_line=""):
         self.launch = launch_command_line
         self.queue = []
-        self.results = {}
         self.calls = []
         self.members = {}
         self.owners = {}
@@ -50,10 +49,7 @@ class FakeSteamApi:
 
     def callbacks(self):
         pending, self.queue = self.queue, []
-        yield from pending
-
-    def call_result(self, call, callback_id):
-        return self.results.get(call)
+        return pending
 
     def steam_id(self):
         return OWN_ID
@@ -116,21 +112,25 @@ class FakeSteamApi:
         self.closed.append(steam_id)
         return True
 
-    def complete_create(self, call, result=RESULT_OK, lobby_id=LOBBY_ID):
-        self.results[call] = (result, lobby_id)
-        self.queue.append((API_CALL_COMPLETED, (call, LOBBY_CREATED)))
-        if result == RESULT_OK:
-            self.members[lobby_id] = [OWN_ID]
-            self.owners[lobby_id] = OWN_ID
-            self.queue.append((LOBBY_ENTER, (lobby_id, ChatRoomEnterResponse.SUCCESS)))
+    def complete_create(self, call, result=RESULT_OK, lobby_id=LOBBY_ID, entry_first=False):
+        completed = (API_CALL_COMPLETED, (call, LOBBY_CREATED, (result, lobby_id)))
+        entry = (LOBBY_ENTER, (lobby_id, ChatRoomEnterResponse.SUCCESS))
+        if result != RESULT_OK:
+            self.queue.append(completed)
+            return
+        self.members[lobby_id] = [OWN_ID]
+        self.owners[lobby_id] = OWN_ID
+        self.queue.extend([entry, completed] if entry_first else [completed, entry])
 
     def complete_join(self, call, lobby_id=LOBBY_ID, response=ChatRoomEnterResponse.SUCCESS):
-        self.results[call] = (lobby_id, response)
-        self.queue.append((API_CALL_COMPLETED, (call, LOBBY_ENTER)))
+        self.queue.append((API_CALL_COMPLETED, (call, LOBBY_ENTER, (lobby_id, response))))
+        self.queue.append((LOBBY_ENTER, (lobby_id, response)))
         if response == ChatRoomEnterResponse.SUCCESS:
             self.members[lobby_id] = [FRIEND_ID, OWN_ID]
             self.owners[lobby_id] = FRIEND_ID
-            self.queue.append((LOBBY_ENTER, (lobby_id, response)))
+
+    def fail_call(self, call, kind):
+        self.queue.append((API_CALL_COMPLETED, (call, kind, None)))
 
     def member_joins(self, steam_id, lobby_id=LOBBY_ID):
         self.members.setdefault(lobby_id, []).append(steam_id)
