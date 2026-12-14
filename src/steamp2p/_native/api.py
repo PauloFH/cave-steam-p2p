@@ -3,7 +3,7 @@ from __future__ import annotations
 import ctypes
 
 from ..errors import SteamInitError, SteamLibraryError
-from .library import load_library
+from .library import load_library, process_command_line
 from .structs import (
     API_CALL_COMPLETED,
     CALLBACKS,
@@ -128,28 +128,32 @@ class SteamApi:
         self._fn["SteamAPI_Shutdown"]()
         self._interfaces.clear()
 
-    def callbacks(self):
-        """Yield ``(callback_id, values)`` for every pending callback this library handles.
+    def callbacks(self) -> list:
+        """Drain pending callbacks and return ``(callback_id, values)`` for those this library handles.
 
-        ``values`` is a tuple of plain Python values decoded from the native struct. The native
-        buffer stays valid until the generator resumes, so :meth:`call_result` may be called
-        while handling an ``API_CALL_COMPLETED`` entry.
+        Every native buffer is decoded into plain Python values and released before this returns,
+        so callers never run Steam calls while a callback is held. ``API_CALL_COMPLETED`` entries
+        carry ``(call, callback_id, result)``, where ``result`` is what :meth:`_call_result` returns.
         """
         self._fn["SteamAPI_ManualDispatch_RunFrame"](self._pipe)
         message = CallbackMsg()
         next_callback = self._fn["SteamAPI_ManualDispatch_GetNextCallback"]
+        decoded = []
         while next_callback(self._pipe, ctypes.byref(message)):
             try:
                 values = self._decode(message.callback, message.param)
-                if values is not None:
-                    yield message.callback, values
             finally:
                 self._fn["SteamAPI_ManualDispatch_FreeLastCallback"](self._pipe)
+            if values is not None:
+                decoded.append((message.callback, values))
+        return decoded
 
     def _decode(self, callback_id: int, param: int):
         if callback_id == API_CALL_COMPLETED:
             completed = CALLBACKS.SteamAPICallCompleted.from_address(param)
-            return completed.call, completed.callback
+            if completed.callback not in CALLBACKS.by_id:
+                return None
+            return completed.call, completed.callback, self._call_result(completed.call, completed.callback)
         if callback_id == LOBBY_ENTER:
             enter = CALLBACKS.LobbyEnter.from_address(param)
             return enter.lobby, enter.response
@@ -167,10 +171,10 @@ class SteamApi:
             return steam_id, info.end_reason, _text(info.end_debug)
         return None
 
-    def call_result(self, call: int, callback_id: int):
-        """Return the decoded result of an async call, or None if Steam reports a failure.
+    def _call_result(self, call: int, callback_id: int):
+        """Decode the result of an async call, or return None if Steam reports a failure.
 
-        ``LOBBY_CREATED`` yields ``(result, lobby_id)``; ``LOBBY_ENTER`` yields ``(lobby_id, response)``.
+        ``LOBBY_CREATED`` gives ``(result, lobby_id)``; ``LOBBY_ENTER`` gives ``(lobby_id, response)``.
         """
         struct = CALLBACKS.by_id[callback_id]()
         failed = _BOOL()
@@ -197,9 +201,10 @@ class SteamApi:
         self._fn["SteamAPI_ISteamFriends_ActivateGameOverlayInviteDialog"](self._interface("friends"), lobby_id)
 
     def launch_command_line(self) -> str:
+        """Steam launch arguments followed by the process command line."""
         buffer = ctypes.create_string_buffer(1024)
         self._fn["SteamAPI_ISteamApps_GetLaunchCommandLine"](self._interface("apps"), buffer, len(buffer))
-        return _text(buffer.value)
+        return "%s %s" % (_text(buffer.value), process_command_line())
 
     def create_lobby(self, lobby_type: int, max_members: int) -> int:
         return self._fn["SteamAPI_ISteamMatchmaking_CreateLobby"](

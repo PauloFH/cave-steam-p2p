@@ -22,6 +22,19 @@ def executable_dir() -> str:
         return ""
 
 
+def process_command_line() -> str:
+    """Command line of the running process, where Steam puts ``+connect_lobby`` on invite launches."""
+    if IS_WINDOWS:
+        get_command_line = ctypes.windll.kernel32.GetCommandLineW
+        get_command_line.restype = ctypes.c_wchar_p
+        return get_command_line() or ""
+    try:
+        with open("/proc/self/cmdline", "rb") as handle:
+            return handle.read().replace(b"\0", b" ").decode("utf-8", "replace")
+    except OSError:
+        return ""
+
+
 def candidate_paths(path: str | None = None) -> list:
     if path:
         return [path]
