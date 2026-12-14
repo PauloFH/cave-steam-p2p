@@ -121,6 +121,8 @@ class SteamApi:
             raise SteamInitError(-1, "SteamAPI_Init returned false")
         self._fn["SteamAPI_ManualDispatch_Init"]()
         self._pipe = self._fn["SteamAPI_GetHSteamPipe"]()
+        for key in _INTERFACES:
+            self._interface(key)
 
     def shutdown(self) -> None:
         self._fn["SteamAPI_Shutdown"]()
