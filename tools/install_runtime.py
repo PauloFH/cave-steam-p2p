@@ -68,20 +68,26 @@ def check_cave(cave: Path, force: bool) -> None:
 
 
 class Installer:
-    def __init__(self, cave: Path) -> None:
+    def __init__(self, cave: Path, overwrite: bool) -> None:
         self.cave = cave
         self.lib = cave / "Lib"
         self.manifest_path = self.lib / MANIFEST_NAME
+        self.owned = set(load_manifest(self.manifest_path))
+        self.overwrite = overwrite
         self.written = []
 
     def write_bytes(self, target: Path, data: bytes) -> None:
+        relative = target.relative_to(self.cave).as_posix()
         if target.is_file():
-            if target.read_bytes() != data:
-                target.write_bytes(data)
+            if target.read_bytes() == data:
+                return
+            if relative not in self.owned and not self.overwrite:
+                raise InstallError("%s already exists with different contents; use --overwrite to replace it" % target)
+            target.write_bytes(data)
             return
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
-        self.written.append(target.relative_to(self.cave).as_posix())
+        self.written.append(relative)
 
     def copy_file(self, source: Path, target: Path) -> None:
         self.write_bytes(target, source.read_bytes())
@@ -101,9 +107,10 @@ class Installer:
             self.copy_file(source, target_root / source.relative_to(PACKAGE_DIR))
 
     def save_manifest(self) -> None:
-        previous = load_manifest(self.manifest_path)
-        files = sorted(set(previous) | set(self.written))
-        self.manifest_path.write_text(json.dumps({"files": files}, indent=2), encoding="utf-8")
+        files = sorted(self.owned | set(self.written))
+        if files:
+            self.lib.mkdir(parents=True, exist_ok=True)
+            self.manifest_path.write_text(json.dumps({"files": files}, indent=2), encoding="utf-8")
 
 
 def load_manifest(path: Path) -> list:
@@ -115,17 +122,23 @@ def load_manifest(path: Path) -> list:
 def install(args: argparse.Namespace) -> None:
     cave = Path(args.cave).resolve()
     check_cave(cave, args.force)
-    installer = Installer(cave)
-    installer.install_stdlib(fetch_embed_package())
-    installer.install_package()
-    if args.steam_library:
-        library = Path(args.steam_library)
-        if not library.is_file():
-            raise InstallError("Steam library not found: %s" % library)
-        installer.copy_file(library, cave / library.name)
-    if args.app_id:
-        installer.write_bytes(cave / "steam_appid.txt", str(args.app_id).encode("ascii"))
-    installer.save_manifest()
+    library = Path(args.steam_library) if args.steam_library else None
+    if library is not None and not library.is_file():
+        raise InstallError("Steam library not found: %s" % library)
+    if args.app_id is not None and args.app_id <= 0:
+        raise InstallError("App ID must be a positive number")
+    archive = fetch_embed_package()
+
+    installer = Installer(cave, args.overwrite)
+    try:
+        installer.install_stdlib(archive)
+        installer.install_package()
+        if library is not None:
+            installer.copy_file(library, cave / library.name)
+        if args.app_id is not None:
+            installer.write_bytes(cave / "steam_appid.txt", str(args.app_id).encode("ascii"))
+    finally:
+        installer.save_manifest()
     print("Installed steamp2p into %s (%d new files)" % (cave, len(installer.written)))
 
 
@@ -135,13 +148,24 @@ def uninstall(args: argparse.Namespace) -> None:
     files = load_manifest(manifest_path)
     if not files:
         raise InstallError("No steamp2p installation found in %s" % cave)
-    for relative in files:
-        (cave / relative).unlink(missing_ok=True)
+    targets = [inside(cave, relative) for relative in files]
+    for target in targets:
+        target.unlink(missing_ok=True)
     manifest_path.unlink()
-    for directory in sorted({(cave / relative).parent for relative in files}, reverse=True):
-        if directory.is_dir() and not any(directory.iterdir()) and directory != cave:
+    for directory in sorted({target.parent for target in targets}, key=lambda path: len(path.parts), reverse=True):
+        cache = directory / "__pycache__"
+        if cache.is_dir():
+            shutil.rmtree(cache)
+        if directory != cave and directory.is_dir() and not any(directory.iterdir()):
             directory.rmdir()
     print("Removed %d files from %s" % (len(files), cave))
+
+
+def inside(root: Path, relative: str) -> Path:
+    target = (root / relative).resolve()
+    if root != target and root not in target.parents:
+        raise InstallError("Manifest entry points outside %s: %s" % (root, relative))
+    return target
 
 
 def parse_args(argv: list) -> argparse.Namespace:
@@ -153,6 +177,9 @@ def parse_args(argv: list) -> argparse.Namespace:
     install_parser.add_argument("--steam-library", help="steam_api64.dll from your Steamworks SDK")
     install_parser.add_argument("--app-id", type=int, help="write steam_appid.txt for development")
     install_parser.add_argument("--force", action="store_true", help="skip the embedded Python check")
+    install_parser.add_argument(
+        "--overwrite", action="store_true", help="replace existing files that this tool did not install"
+    )
     install_parser.set_defaults(handler=install)
 
     uninstall_parser = commands.add_parser("uninstall", help="remove files installed by this tool")
